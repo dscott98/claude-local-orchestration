@@ -1,0 +1,85 @@
+version: '3.8'
+
+services:
+  # Message Queue and Pub/Sub (Orchestration only)
+  redis:
+    image: redis:7-alpine
+    container_name: claude-local-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - claude-net
+
+  # Orchestrator API Service
+  orchestrator:
+    build: 
+      context: ./orchestrator
+      dockerfile: Dockerfile
+    container_name: claude-local-orchestrator
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - WORKER_MODE=local  # Indicates workers are on host machine
+      - LOG_LEVEL=INFO
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      # Mount shared workspace from host
+      - ./shared/workspace:/workspace
+      - ./orchestrator:/app
+    networks:
+      - claude-net
+    restart: unless-stopped
+
+  # Redis Commander for monitoring
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: claude-local-redis-commander
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      - redis
+    networks:
+      - claude-net
+
+  # Optional: MinIO for artifact storage
+  minio:
+    image: minio/minio:latest
+    container_name: claude-local-minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin123
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio-data:/data
+    networks:
+      - claude-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+volumes:
+  redis-data:
+  minio-data:
+
+networks:
+  claude-net:
+    name: claude-local-orchestration
+    driver: bridge
